@@ -1,4 +1,5 @@
 import { createRouter, createWebHashHistory } from "vue-router";
+import { homePage } from "./config/home-page";
 import { reportPath } from "./mock/report-pages";
 import LayoutMix from "./layout/LayoutMix.vue";
 
@@ -8,7 +9,7 @@ export const router = createRouter({
     {
       path: "/",
       component: LayoutMix,
-      redirect: "/tools/collection-coordinates",
+      redirect: homePage.path,
       children: [
         {
           path: "merchants",
@@ -29,13 +30,13 @@ export const router = createRouter({
           path: "tools/collection-coordinates",
           name: "WenjiangCollectionCoordinates",
           component: () => import("./views/CollectionCoordinates.vue"),
-          meta: { title: "核验地图", group: "临时工具", affix: true },
+          meta: { title: "核验地图", group: "临时工具" },
         },
         {
-          path: "tools/tag-anomalies",
-          name: "WenjiangTagAnomalies",
+          path: homePage.path,
+          name: homePage.name,
           component: () => import("./views/TagAnomalies.vue"),
-          meta: { title: "标签异常记录", group: "临时工具" },
+          meta: { title: homePage.title, group: "临时工具", affix: true },
         },
         {
           path: "reports",
@@ -72,7 +73,7 @@ export const router = createRouter({
 
       ],
     },
-    { path: "/:pathMatch(.*)*", redirect: "/tools/collection-coordinates" },
+    { path: "/:pathMatch(.*)*", redirect: homePage.path },
   ],
 });
 router.afterEach((to) => {
