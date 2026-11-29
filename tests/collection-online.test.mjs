@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CollectionApi } from '../src/utils/collection-api.ts';
-import { collectionToday, nextCollectionDate, validateCollectionDate, createCollectionOnlineLoader, loadCollectionDetailRecords } from '../src/utils/collection-online.ts';
+import { collectionToday, nextCollectionDate, validateCollectionDate, createCollectionOnlineLoader, createTagAnomalyLoader, loadCollectionDetailRecords } from '../src/utils/collection-online.ts';
 import { collectionPointOrganization } from '../src/mock/collection-scope.ts';
 import { collectionVehicles } from '../src/mock/collection-vehicles.ts';
 import { collectionFenceGeometry } from '../src/utils/collection-fence-geometry.ts';
@@ -239,6 +239,31 @@ test('标签异常查询只读取分页收运明细，与核验地图坐标一�
   assert.ok(records.every(row => row.plateNumber === vehicle.label));
   assert.ok(records[0].position);
   assert.equal(records[1].position, undefined);
+});
+
+test('标签异常共用正式围栏，失败后保留明细并可重新读取围栏', async () => {
+  const vehicle = collectionVehicles[0];
+  let fenceRequests = 0;
+  const official = { ...registeredPoint, merchantName: '正式商户', fenceId: '正式围栏' };
+  const client = setup(async url => {
+    if (url.pathname === '/api/plateRecord/details') return json([{
+      plateNumber: vehicle.label, createTime: '2026-11-10 08:00:00', rfid: '000', lng: 103.8, lat: 30.6,
+    }]);
+    if (url.pathname === '/api/collectionPoints') return json([official]);
+    if (url.pathname === '/api/collectionPoint/mapPoints') return json([{ ...mapPoint, fenceId: official.fenceId }]);
+    assert.equal(url.pathname, '/api/collectionPoint/fences');
+    if (++fenceRequests === 1) return new Response(null, { status: 500 });
+    return json([{ id: official.id, fenceId: official.fenceId, fenceRadius: 30 }]);
+  });
+  const load = createTagAnomalyLoader(client.api, client.token);
+  const fallback = await load(vehicle, '2026-11-10', signal());
+  assert.equal(fallback.records.length, 1);
+  assert.deepEqual(fallback.fences, []);
+  const confirmed = await load(vehicle, '2026-11-10', signal());
+  assert.equal(confirmed.fences[0].rows[0].merchantName, '正式商户');
+  assert.equal(confirmed.fences[0].fence.type, 'circle');
+  await load(vehicle, '2026-11-10', signal());
+  assert.equal(fenceRequests, 2);
 });
 
 test('登录会话改变时重新加载收集点，避免将旧账号缓存与新账号明细混用', async () => {

@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, onActivated, onDeactivated, ref, shallowRef, watch } from 'vue';
+import { computed, nextTick, onActivated, onDeactivated, onScopeDispose, ref, shallowRef, watch } from 'vue';
 import { IconLocation } from '@arco-design/web-vue/es/icon';
 import PageHeader from '../components/PageHeader.vue';
 import { useAppStore } from '../stores/app';
 import { collectionVehicles } from '../mock/collection-vehicles';
 import { collectionApi, collectionAuth } from '../utils/collection-auth';
-import type { CollectionRecord } from '../utils/collection-import';
+import type { CollectionFencePoint, CollectionRecord } from '../utils/collection-import';
 import { createCollectionMap, type CollectionMap } from '../utils/collection-map';
-import { COLLECTION_MIN_DATE, collectionToday, loadCollectionDetailRecords } from '../utils/collection-online';
+import { uniqueCollectionMerchant } from '../utils/collection-matching';
+import { COLLECTION_MIN_DATE, collectionToday, createTagAnomalyLoader } from '../utils/collection-online';
 import { formatRouteTime, routeTimestamp } from '../utils/route-playback';
 
 defineOptions({ name: 'WenjiangTagAnomalies' });
@@ -16,8 +17,17 @@ const app = useAppStore();
 const plateOptions = collectionVehicles.map(vehicle => vehicle.label);
 const plate = ref(plateOptions[0]!);
 const date = ref(collectionToday(new Date(Date.now() - 86400000)));
+const calendarOnly = window.matchMedia('(max-width: 767px), (pointer: coarse)');
+const disableDateInput = ref(calendarOnly.matches);
+function updateDateInput(event: MediaQueryListEvent) {
+  disableDateInput.value = event.matches;
+}
+calendarOnly.addEventListener('change', updateDateInput);
+onScopeDispose(() => calendarOnly.removeEventListener('change', updateDateInput));
 const mode = ref<'list' | 'map'>('list');
 const rows = shallowRef<CollectionRecord[]>([]);
+const fences = shallowRef<CollectionFencePoint[]>([]);
+const loadAnomalies = createTagAnomalyLoader(collectionApi, () => collectionAuth.token);
 const loading = ref(false);
 const error = ref('');
 const reload = ref(0);
@@ -49,6 +59,9 @@ const points = computed(() => {
   }
   return [...groups.values()];
 });
+const merchantByPosition = computed(() => new Map(
+  points.value.map(point => [point.position.join(','), uniqueCollectionMerchant(point.position, fences.value)]),
+));
 
 function disabledOnlineDate(value: Date) {
   const day = `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`;
@@ -63,13 +76,17 @@ watch([date, plate, reload, active], async ([day, plateNumber, , visible], _, on
   selectedPoint.value = [];
   focusedRecord.value = undefined;
   rows.value = [];
+  fences.value = [];
   error.value = '';
   loading.value = true;
   try {
     const vehicle = collectionVehicles.find(item => item.label === plateNumber);
     if (!vehicle) throw new Error('请选择有效车辆。');
-    const records = await loadCollectionDetailRecords(collectionApi, vehicle, day, controller.signal, () => collectionAuth.token);
-    if (!controller.signal.aborted) rows.value = records;
+    const result = await loadAnomalies(vehicle, day, controller.signal);
+    if (!controller.signal.aborted) {
+      fences.value = result.fences;
+      rows.value = result.records;
+    }
   } catch (cause) {
     if (!controller.signal.aborted) error.value = cause instanceof Error ? cause.message : '无法读取收运明细。';
   } finally {
@@ -88,7 +105,10 @@ async function showRecord(row: CollectionRecord) {
 }
 
 function merchantLabel(row: CollectionRecord) {
-  return row.merchantName === '—' ? '未记录商户' : `${row.merchantName}（附近）`;
+  const matched = row.position && merchantByPosition.value.get(row.position.join(','));
+  if (matched) return matched;
+  if (row.merchantName !== '—') return `${row.merchantName}（附近）`;
+  return row.position ? '未记录商户（附近）' : '未记录商户';
 }
 
 function mobileTime(value: string) {
@@ -101,6 +121,7 @@ onDeactivated(() => {
   active.value = false;
   recordsController?.abort();
   rows.value = [];
+  fences.value = [];
 });
 
 watch([mapElement, points, retryMap, active], async ([element, groups, , visible], _, onCleanup) => {
@@ -160,7 +181,9 @@ watch([mapElement, points, retryMap, active], async ([element, groups, , visible
 
 <template>
   <div class="gi_page page-content tag-anomalies">
-    <PageHeader title="标签异常记录" :class="{ 'title-with-tabs': app.tab }" />
+    <PageHeader title="标签异常记录" class="anomaly-page-header" :class="{ 'title-with-tabs': app.tab }">
+      <p class="field-tip">现场找打叉的标签或桶，损坏更换，缺少补打。</p>
+    </PageHeader>
 
     <section class="panel anomaly-panel" aria-label="标签异常记录查询">
       <div class="anomaly-toolbar">
@@ -171,15 +194,14 @@ watch([mapElement, points, retryMap, active], async ([element, groups, , visible
         <div class="anomaly-filter">
           <span>收运日期</span>
           <a-date-picker v-model="date" value-format="YYYY-MM-DD"
-            :allow-clear="false" :disabled-date="disabledOnlineDate" aria-label="收运日期" />
+            :allow-clear="false" :disabled-input="disableDateInput"
+            :disabled-date="disabledOnlineDate" aria-label="收运日期" />
         </div>
         <a-radio-group v-model="mode" class="anomaly-mode" type="button" aria-label="查看模式">
           <a-radio value="list">列表</a-radio>
           <a-radio value="map">地图</a-radio>
         </a-radio-group>
       </div>
-
-      <p class="field-tip">现场找打叉的标签或桶，损坏更换，缺少补打。</p>
 
       <div v-if="loading" class="anomaly-feedback" role="status"><a-spin /> 正在读取收运明细</div>
       <a-alert v-else-if="error" type="error">
@@ -216,7 +238,6 @@ watch([mapElement, points, retryMap, active], async ([element, groups, , visible
       </a-empty>
       <template v-else>
         <div class="map-toolbar">
-          <span>点红色标记查看记录</span>
           <a-button size="small" :disabled="!map" @click="points.length === 1 ? map?.locate(17, points[0]!.position) : map?.fit()">查看全部点位</a-button>
         </div>
         <div class="map-frame">
@@ -243,6 +264,7 @@ watch([mapElement, points, retryMap, active], async ([element, groups, , visible
 </template>
 
 <style scoped>
+.anomaly-page-header { justify-content: flex-start; align-items: baseline; }
 .anomaly-panel { display: grid; gap: 14px; min-width: 0; }
 .anomaly-toolbar, .map-toolbar {
   display: flex;
@@ -250,12 +272,18 @@ watch([mapElement, points, retryMap, active], async ([element, groups, , visible
   align-items: center;
   gap: 8px 12px;
 }
-.anomaly-filter { display: grid; gap: 4px; min-width: 150px; color: var(--color-text-2); }
+.anomaly-filter {
+  display: grid;
+  grid-template-columns: max-content 150px;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--color-text-2);
+}
 .anomaly-filter :deep(.arco-picker) { width: 100%; }
-.anomaly-mode { margin-left: auto; align-self: end; }
+.anomaly-mode { margin-left: auto; }
 .anomaly-toolbar :deep(.arco-radio-button) { white-space: nowrap; }
 .field-tip { margin: 0; color: var(--color-text-2); font-size: 13px; }
-.map-toolbar { color: var(--color-text-2); }
 .anomaly-list, .map-records { margin: 0; padding: 0; list-style: none; }
 .anomaly-list-heading, .anomaly-row {
   display: grid;
@@ -272,7 +300,7 @@ watch([mapElement, points, retryMap, active], async ([element, groups, , visible
 .mobile-detail { display: none; }
 .no-map-points p { margin: 0 0 12px; }
 .anomaly-feedback { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; padding: 24px 12px; text-align: center; }
-.map-toolbar { justify-content: space-between; }
+.map-toolbar { justify-content: flex-end; }
 .map-frame { position: relative; overflow: hidden; border-radius: 4px; background: var(--color-fill-2); }
 .anomaly-map { height: clamp(300px, 52vh, 560px); }
 .map-feedback { position: absolute; inset: 0; background: var(--color-bg-2); z-index: 10; align-content: center; }
@@ -294,10 +322,14 @@ watch([mapElement, points, retryMap, active], async ([element, groups, , visible
   cursor: pointer;
 }
 @media (max-width: 767px) {
-  .title-with-tabs { display: none; }
+  .tag-anomalies { gap: 8px; }
+  .anomaly-page-header { align-items: flex-start; gap: 6px; padding: 10px 12px; }
+  .title-with-tabs :deep(h2) { display: none; }
   .anomaly-panel { gap: 10px; padding: 12px; }
-  .anomaly-toolbar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .anomaly-filter { min-width: 0; font-size: 13px; }
+  .anomaly-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); }
+  .anomaly-filter { grid-template-columns: max-content minmax(0, 1fr); gap: 6px; font-size: 13px; }
+  .anomaly-filter :deep(.arco-picker),
+  .anomaly-filter :deep(.arco-select-view) { padding-inline: 7px; }
   .anomaly-toolbar :deep(.arco-select-view),
   .anomaly-toolbar :deep(.arco-picker),
   .anomaly-panel :deep(.arco-btn) { min-height: 40px; }
@@ -319,5 +351,9 @@ watch([mapElement, points, retryMap, active], async ([element, groups, , visible
   .record-time { font-variant-numeric: tabular-nums; }
   .record-location { justify-self: end; }
   .record-location :deep(.arco-btn) { padding-inline: 6px; }
+}
+@media (max-width: 420px) {
+  .anomaly-toolbar { grid-template-columns: minmax(0, 1fr); }
+  .anomaly-filter { grid-template-columns: 4em minmax(0, 1fr); }
 }
 </style>

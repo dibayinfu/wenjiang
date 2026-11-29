@@ -1,12 +1,27 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { collectionMerchantNames, unmatchedCollectionCounts, unmatchedCollectionRows } from '../src/utils/collection-matching.ts';
+import { collectionMerchantNames, uniqueCollectionMerchant, unmatchedCollectionCounts, unmatchedCollectionRows } from '../src/utils/collection-matching.ts';
 import { parseCollectionImport, parseFenceImport } from '../src/utils/collection-import.ts';
 import { gcj02ToBd09 } from '../src/utils/collection-coordinates.ts';
 
 const position = [103.8, 30.7];
 const fence = { position, rows: [{ merchantName: '商户甲' }, { merchantName: '商户乙' }] };
+
+test('只把唯一命中的正式收集点判为确定商户，同商户点位重叠也属于多命中', () => {
+  const official = {
+    position, fence: { type: 'circle', center: position, radius: 30 },
+    rows: [{ id: 'point-1', merchantName: '商户甲' }],
+  };
+  const second = { ...official, rows: [{ id: 'point-2', merchantName: '商户甲' }] };
+  const reference = { position, rows: [{ id: 'reference', merchantName: '商户乙' }] };
+  const merged = { ...official, rows: [...official.rows, ...second.rows] };
+  assert.equal(uniqueCollectionMerchant(position, [official, reference]), '商户甲');
+  assert.equal(uniqueCollectionMerchant(position, [reference]), undefined);
+  assert.equal(uniqueCollectionMerchant(position, [official, second]), undefined);
+  assert.equal(uniqueCollectionMerchant(position, [merged]), undefined);
+  assert.equal(uniqueCollectionMerchant([103.801, 30.7], [official]), undefined);
+});
 
 test('261111 学院 D 附近的重合收运点：学院匹配，唐记未匹配，应区分逐条结果', () => {
   const load = name => readFileSync(new URL(`../src/mock/collection-history/261111/${name}261111.json`, import.meta.url), 'utf8');

@@ -38,24 +38,86 @@ function scopeCollectionDetails(rows: ApiRow[], vehicle: CollectionVehicle, date
   });
 }
 
-export async function loadCollectionDetailRecords(api: CollectionApi, vehicle: CollectionVehicle, date: string,
-  signal: AbortSignal, token: () => string) {
-  validateCollectionDate(date);
+const wrapCollectionRows = (rows: ApiRow[]) => JSON.stringify({ data: { list: rows } });
+
+async function loadScopedCollectionRecords(api: CollectionApi, vehicle: CollectionVehicle, date: string, signal: AbortSignal) {
+  const rows = await fetchCollectionDetails(api, vehicle, date, signal);
+  const list = scopeCollectionDetails(rows, vehicle, date).map(row => ({ ...row, plateNumber: vehicle.label }));
+  return parseCollectionRecords(wrapCollectionRows(list));
+}
+
+async function withCollectionSession<T>(api: CollectionApi, signal: AbortSignal, token: () => string,
+  load: (sessionToken: string) => Promise<T>): Promise<T> {
   for (let attempt = 0; attempt < 2; attempt++) {
     await api.authenticate(signal);
     const sessionToken = token();
     try {
-      const rows = await fetchCollectionDetails(api, vehicle, date, signal);
+      const result = await load(sessionToken);
       signal.throwIfAborted();
-      if (token() !== sessionToken) continue;
-      const list = scopeCollectionDetails(rows, vehicle, date).map(row => ({ ...row, plateNumber: vehicle.label }));
-      return parseCollectionRecords(JSON.stringify({ data: { list } }));
+      if (token() === sessionToken) return result;
     } catch (error) {
       signal.throwIfAborted();
       if (token() === sessionToken || !token()) throw error;
     }
   }
   throw new Error('登录状态频繁变化，请重新更新数据。');
+}
+
+export function loadCollectionDetailRecords(api: CollectionApi, vehicle: CollectionVehicle, date: string,
+  signal: AbortSignal, token: () => string) {
+  validateCollectionDate(date);
+  return withCollectionSession(api, signal, token, () => loadScopedCollectionRecords(api, vehicle, date, signal));
+}
+
+async function loadRegisteredCollectionFences(api: CollectionApi, signal: AbortSignal): Promise<NonNullable<CollectionBatches['fences']>> {
+  // 两个全集并行获取，不逐点请求；档案核验完成前不发布地图点。
+  const [registry, mapRows] = await Promise.all([
+    api.all('/api/collectionPoints', { merchantIds: '', name: '', org: '', street: '' }, signal),
+    api.all('/api/collectionPoint/mapPoints', { status: '1' }, signal),
+  ]);
+  const { rows } = selectRegisteredCollectionPoints(mapRows, registry, { allowMissingMapFenceId: true });
+  // mapPoints 可省略围栏 ID 和边界，按正式档案绑定批量补全。
+  const missing = rows.filter(row => row.fenceId && !row.fenceLnglats);
+  for (let offset = 0; offset < missing.length; offset += 200) {
+    const group = missing.slice(offset, offset + 200);
+    const response = await api.request('/api/collectionPoint/fences', { ids: group.map(row => String(row.id)).join(',') }, signal);
+    if (!Array.isArray(response.data) || !response.data.every(isApiObject)) throw new Error('围栏接口未返回有效的数据列表。');
+    for (const row of group) {
+      const matches = response.data.filter(fence => String(fence.id) === String(row.id));
+      const fence = matches[0];
+      if (matches.length !== 1 || String(fence?.fenceId) !== String(row.fenceId)) throw new Error(`收集点 ${row.id} 的围栏缺失或绑定不一致，请重新更新。`);
+      const parsed = parseFenceImport(wrapCollectionRows([{ ...row, fenceRadius: fence.fenceRadius, fenceLnglats: fence.fenceLnglats }]), { legacyCorrections: false, pointCoordinateSystem: 'wgs84' });
+      if (!parsed.points[0]?.fence) throw new Error(`收集点 ${row.id} 的原始围栏无效，请检查正式系统。`);
+      Object.assign(row, { fenceRadius: fence.fenceRadius, fenceLnglats: fence.fenceLnglats });
+    }
+  }
+  return {
+    ...parseFenceImport(wrapCollectionRows(rows), { legacyCorrections: false, pointCoordinateSystem: 'wgs84' }),
+    fileName: '接口 · 最新收集点',
+  };
+}
+
+export function createTagAnomalyLoader(api: CollectionApi, token: () => string) {
+  let cache: { token: string; batch: NonNullable<CollectionBatches['fences']> } | undefined;
+  return (vehicle: CollectionVehicle, date: string, signal: AbortSignal) => {
+    validateCollectionDate(date);
+    return withCollectionSession(api, signal, token, async sessionToken => {
+      const records = await loadScopedCollectionRecords(api, vehicle, date, signal);
+      if (!records.some(record => record.position && /^0+$/.test(record.rfid.trim())) || token() !== sessionToken) {
+        return { records, fences: [] };
+      }
+      try {
+        if (cache?.token === sessionToken) return { records, fences: cache.batch.points };
+        const batch = await loadRegisteredCollectionFences(api, signal);
+        signal.throwIfAborted();
+        if (token() === sessionToken) cache = { token: sessionToken, batch };
+        return { records, fences: batch.points };
+      } catch {
+        signal.throwIfAborted();
+        return { records, fences: [] };
+      }
+    });
+  };
 }
 
 export type OnlineLayer = 'fences' | 'records' | 'route';
@@ -113,18 +175,11 @@ export function createCollectionOnlineLoader(api: CollectionApi) {
           return `${labels[kind]} ${state.status === 'error' ? '失败' : `${count} ${state.status === 'complete' ? '✓' : '加载中'}`}`;
         }).join(' · '));
       };
-      const wrap = (rows: ApiRow[]) => JSON.stringify({ data: { list: rows } });
       const recordPage = (rows: ApiRow[], total?: number) => {
         const scoped = scopeCollectionDetails(rows, vehicle, date);
-        batches.records = { ...parseCollectionImport(wrap(scoped)), fileName: `接口 · ${date} ${vehicle.label}收运明细` };
+        batches.records = { ...parseCollectionImport(wrapCollectionRows(scoped)), fileName: `接口 · ${date} ${vehicle.label}收运明细` };
         layerWarnings.records = scoped.length === rows.length ? [] : [`已排除 ${rows.length - scoped.length} 条非所选车辆或日期的明细。`];
         Object.assign(layers.records, { loaded: rows.length, total });
-        emit();
-      };
-      const fencePage = (rows: ApiRow[], total?: number) => {
-        batches.fences = { ...parseFenceImport(wrap(rows), { legacyCorrections: false, pointCoordinateSystem: 'wgs84' }), fileName: '接口 · 最新收集点' };
-        layerWarnings.fences = batches.fences.skipped ? [`${batches.fences.skipped} 个收集点缺少有效坐标或名称，未在地图显示。`] : [];
-        Object.assign(layers.fences, { loaded: rows.length, total });
         emit();
       };
       const runLayer = async (kind: OnlineLayer, work: () => Promise<void>) => {
@@ -151,28 +206,11 @@ export function createCollectionOnlineLoader(api: CollectionApi) {
               layers.fences.loaded = pointsCache.batch.total;
               layerWarnings.fences = [...pointsCache.warnings];
             } else {
-              // 两个全集并行获取，不逐点请求；档案核验完成前不发布地图点。
-              const [registry, mapRows] = await Promise.all([
-                api.all('/api/collectionPoints', { merchantIds: '', name: '', org: '', street: '' }, controller.signal),
-                api.all('/api/collectionPoint/mapPoints', { status: '1' }, controller.signal),
-              ]);
-              const selected = selectRegisteredCollectionPoints(mapRows, registry, { allowMissingMapFenceId: true });
-              // mapPoints 可省略围栏 ID 和边界，按正式档案绑定批量补全。
-              const missing = selected.rows.filter(row => row.fenceId && !row.fenceLnglats);
-              for (let offset = 0; offset < missing.length; offset += 200) {
-                const group = missing.slice(offset, offset + 200);
-                const response = await api.request('/api/collectionPoint/fences', { ids: group.map(row => String(row.id)).join(',') }, controller.signal);
-                if (!Array.isArray(response.data) || !response.data.every(isApiObject)) throw new Error('围栏接口未返回有效的数据列表。');
-                for (const row of group) {
-                  const matches = response.data.filter(fence => String(fence.id) === String(row.id));
-                  const fence = matches[0];
-                  if (matches.length !== 1 || String(fence?.fenceId) !== String(row.fenceId)) throw new Error(`收集点 ${row.id} 的围栏缺失或绑定不一致，请重新更新。`);
-                  const parsed = parseFenceImport(wrap([{ ...row, fenceRadius: fence.fenceRadius, fenceLnglats: fence.fenceLnglats }]), { legacyCorrections: false, pointCoordinateSystem: 'wgs84' });
-                  if (!parsed.points[0]?.fence) throw new Error(`收集点 ${row.id} 的原始围栏无效，请检查正式系统。`);
-                  Object.assign(row, { fenceRadius: fence.fenceRadius, fenceLnglats: fence.fenceLnglats });
-                }
-              }
-              fencePage(selected.rows, selected.rows.length);
+              const batch = await loadRegisteredCollectionFences(api, controller.signal);
+              batches.fences = batch;
+              layerWarnings.fences = batch.skipped ? [`${batch.skipped} 个收集点缺少有效坐标或名称，未在地图显示。`] : [];
+              Object.assign(layers.fences, { loaded: batch.total, total: batch.total });
+              emit();
               if (token() === sessionToken && batches.fences) pointsCache = { token: sessionToken, batch: batches.fences, warnings: [...layerWarnings.fences] };
             }
           }),
