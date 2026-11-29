@@ -88,7 +88,9 @@ function back() {
 </script>
 
 <template>
-  <a-modal :visible="collectionAuth.visible" title="登录收运数据平台" :width="440" :footer="false" :mask-closable="false" unmount-on-close @cancel="cancelCollectionLogin">
+  <a-modal :visible="collectionAuth.visible" title="登录收运数据平台"
+    width="min(440px, calc(100% - 32px))" modal-class="collection-login-modal"
+    :footer="false" :mask-closable="false" unmount-on-close @cancel="cancelCollectionLogin">
     <p class="login-tip">登录后可在当前浏览器读取收运数据，临时工具共用登录状态。</p>
     <a-form :model="form" layout="vertical" @submit-success="submit">
       <a-form-item label="用户名"><a-input v-model="form.username" autocomplete="username" :disabled="busy || phase === 'sms'" placeholder="请输入用户名" /></a-form-item>
@@ -96,7 +98,7 @@ function back() {
       <template v-if="phase === 'sms'">
         <a-alert>原系统要求短信验证，接收手机：{{ phone }}</a-alert>
         <a-form-item label="短信验证码" class="sms-field">
-          <a-input v-model="form.code" :max-length="6" inputmode="numeric" autocomplete="one-time-code" placeholder="请输入 6 位验证码" :disabled="busy" />
+          <a-input v-model="form.code" :max-length="6" inputmode="numeric" autocomplete="one-time-code" placeholder="请输入验证码" :disabled="busy" />
           <a-button :loading="sending" :disabled="!!countdown || busy" @click="sendCode">{{ countdown ? `${countdown} 秒后重发` : '获取验证码' }}</a-button>
         </a-form-item>
       </template>
@@ -112,5 +114,22 @@ function back() {
 .login-tip { margin-top: 0; color: var(--color-text-2); }
 .sms-field { margin-top: 16px; }
 .sms-field :deep(.arco-form-item-content-flex) { gap: 8px; }
+.sms-field :deep(.arco-input-wrapper) { flex: 1; min-width: 0; }
 .login-feedback { margin-bottom: 16px; }
+:global(.collection-login-modal) {
+  display: inline-flex;
+  flex-direction: column;
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+}
+:global(.collection-login-modal .arco-modal-body) {
+  min-height: 0;
+  overflow-y: auto;
+}
+@media (max-width: 480px) {
+  :global(.collection-login-modal .arco-modal-body) { padding: 16px; }
+}
+@media (max-width: 767px), (pointer: coarse) {
+  :global(.collection-login-modal .arco-input-wrapper input.arco-input) { font-size: 16px; }
+}
 </style>
