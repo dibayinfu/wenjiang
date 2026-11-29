@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onActivated, onDeactivated, onScopeDispose, ref, shallowRef, watch } from 'vue';
-import { IconClose, IconLocation } from '@arco-design/web-vue/es/icon';
+import { IconCalendar, IconClose, IconLocation } from '@arco-design/web-vue/es/icon';
 import PageHeader from '../components/PageHeader.vue';
 import { useAppStore } from '../stores/app';
 import { collectionVehicles } from '../mock/collection-vehicles';
@@ -17,13 +17,15 @@ const app = useAppStore();
 const plateOptions = collectionVehicles.map(vehicle => vehicle.label);
 const plate = ref(plateOptions[0]!);
 const date = ref(collectionToday(new Date(Date.now() - 86400000)));
-const calendarOnly = window.matchMedia('(max-width: 767px), (pointer: coarse)');
-const disableDateInput = ref(calendarOnly.matches);
-function updateDateInput(event: MediaQueryListEvent) {
-  disableDateInput.value = event.matches;
+const touchCalendar = window.matchMedia('(max-width: 767px), (pointer: coarse)');
+const compactCalendar = ref(touchCalendar.matches);
+const calendarOpen = ref(false);
+function updateCalendarMode(event: MediaQueryListEvent) {
+  compactCalendar.value = event.matches;
+  calendarOpen.value = false;
 }
-calendarOnly.addEventListener('change', updateDateInput);
-onScopeDispose(() => calendarOnly.removeEventListener('change', updateDateInput));
+touchCalendar.addEventListener('change', updateCalendarMode);
+onScopeDispose(() => touchCalendar.removeEventListener('change', updateCalendarMode));
 const mode = ref<'list' | 'map'>('list');
 const rows = shallowRef<CollectionRecord[]>([]);
 const fences = shallowRef<CollectionFencePoint[]>([]);
@@ -201,9 +203,17 @@ watch([mapElement, points, retryMap, active], async ([element, groups, , visible
         </div>
         <div class="anomaly-filter">
           <span>收运日期</span>
-          <a-date-picker v-model="date" value-format="YYYY-MM-DD"
-            :allow-clear="false" :disabled-input="disableDateInput"
-            :disabled-date="disabledOnlineDate" aria-label="收运日期" />
+          <a-date-picker v-model="date" v-model:popup-visible="calendarOpen" value-format="YYYY-MM-DD"
+            :allow-clear="false" :disabled-date="disabledOnlineDate" aria-label="收运日期"
+            :position="compactCalendar ? 'br' : 'bl'"
+            :trigger-props="compactCalendar ? { contentClass: 'tag-anomaly-calendar' } : undefined">
+            <template v-if="compactCalendar" #default>
+              <a-button class="anomaly-date-trigger" :aria-label="`收运日期，当前 ${date}`" :aria-expanded="calendarOpen">
+                <span>{{ date }}</span>
+                <IconCalendar aria-hidden="true" />
+              </a-button>
+            </template>
+          </a-date-picker>
         </div>
         <a-radio-group v-model="mode" class="anomaly-mode" type="button" aria-label="查看模式">
           <a-radio value="list">列表</a-radio>
@@ -297,6 +307,20 @@ watch([mapElement, points, retryMap, active], async ([element, groups, , visible
 .anomaly-filter :deep(.arco-picker),
 .anomaly-filter :deep(.arco-select-view) { width: 100%; min-width: 0; }
 .anomaly-filter :deep(.arco-picker input) { min-width: 0; }
+.anomaly-date-trigger {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding-inline: 8px;
+  white-space: nowrap;
+}
+:global(.tag-anomaly-calendar .arco-panel-date-inner) { width: min(265px, calc(100vw - 24px)); }
+:global(.tag-anomaly-calendar .arco-picker-header) { padding: 6px 12px; }
+:global(.tag-anomaly-calendar .arco-picker-week-list) { padding: 4px 12px 0; }
+:global(.tag-anomaly-calendar .arco-picker-body) { padding-inline: 12px; padding-bottom: 8px; }
 .anomaly-mode { margin-left: auto; }
 .anomaly-toolbar :deep(.arco-radio-button) { white-space: nowrap; }
 .field-tip { margin: 0; color: var(--color-text-2); font-size: 13px; }
