@@ -1,7 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { parseCollectionImport, parseFenceImport, parseRouteImport } from '../src/utils/collection-import.ts';
+import { parseCollectionImport, parseCollectionRecords, parseFenceImport, parseRouteImport } from '../src/utils/collection-import.ts';
+
+test('逐桶收运明细保留无 GPS 的全零 RFID，核验地图仍仅绘制有效坐标', () => {
+  const text = JSON.stringify({ data: { list: [
+    { rfid: '0000', merchantName: '示例商户', lng: 0, lat: 0 },
+    { rfid: '000', lng: '103.82', lat: '30.70' },
+    { rfid: '00001', lng: '103.82', lat: '30.70' },
+  ] } });
+  const records = parseCollectionRecords(text);
+  const batch = parseCollectionImport(text);
+  assert.deepEqual(records.map(record => record.rfid), ['0000', '000', '00001']);
+  assert.equal(records[0].position, undefined);
+  assert.equal(batch.skipped, 1);
+  assert.equal(batch.points[0].rows.length, 2);
+  assert.deepEqual(records[1].position, batch.points[0].position);
+});
 
 test('手动导入跳过有状态且未启用的点，兼容历史无状态文件', () => {
   const point = { name: '测试收集点', lng: 103.8, lat: 30.6 };

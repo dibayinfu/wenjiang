@@ -1,5 +1,5 @@
 import { CollectionApi, isApiObject, type ApiRow } from './collection-api.ts';
-import { parseCollectionImport, parseFenceImport, parseRouteImport } from './collection-import.ts';
+import { parseCollectionImport, parseCollectionRecords, parseFenceImport, parseRouteImport } from './collection-import.ts';
 import { routeTimestamp } from './route-playback.ts';
 import { selectRegisteredCollectionPoints } from './collection-point-scope.ts';
 import type { CollectionBatches } from './collection-history.ts';
@@ -16,6 +16,46 @@ export function validateCollectionDate(date: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(`${date}T00:00:00+08:00`))
     || collectionToday(new Date(`${date}T00:00:00+08:00`)) !== date
     || date < COLLECTION_MIN_DATE || date > collectionToday()) throw new Error('请选择 2026-11-10 至今天的日期。');
+}
+
+function fetchCollectionDetails(api: CollectionApi, vehicle: CollectionVehicle, date: string, signal: AbortSignal,
+  onPage?: (rows: ApiRow[], total?: number) => void) {
+  return api.all('/api/plateRecord/details', {
+    startDate: date, endDate: date, truckIdIn: vehicle.truckId,
+    rfIdIn: '', collectionPointIdIn: '', merchantIdIn: '', groupIdIn: '',
+  }, signal, undefined, 'list', onPage);
+}
+
+function scopeCollectionDetails(rows: ApiRow[], vehicle: CollectionVehicle, date: string) {
+  return rows.filter(row => {
+    const id = row.truckId ?? row.truckid;
+    if (id != null && String(id) !== vehicle.truckId) return false;
+    if (row.plateNumber != null && String(row.plateNumber) !== vehicle.label) return false;
+    if (id == null && row.plateNumber == null) throw new Error('收运明细缺少车辆标识，无法核验所属车辆。');
+    const time = routeTimestamp(row.createTime);
+    if (time === undefined) throw new Error('收运明细缺少有效时间，无法核验所属日期。');
+    return collectionToday(new Date(time)) === date;
+  });
+}
+
+export async function loadCollectionDetailRecords(api: CollectionApi, vehicle: CollectionVehicle, date: string,
+  signal: AbortSignal, token: () => string) {
+  validateCollectionDate(date);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await api.authenticate(signal);
+    const sessionToken = token();
+    try {
+      const rows = await fetchCollectionDetails(api, vehicle, date, signal);
+      signal.throwIfAborted();
+      if (token() !== sessionToken) continue;
+      const list = scopeCollectionDetails(rows, vehicle, date).map(row => ({ ...row, plateNumber: vehicle.label }));
+      return parseCollectionRecords(JSON.stringify({ data: { list } }));
+    } catch (error) {
+      signal.throwIfAborted();
+      if (token() === sessionToken || !token()) throw error;
+    }
+  }
+  throw new Error('登录状态频繁变化，请重新更新数据。');
 }
 
 export type OnlineLayer = 'fences' | 'records' | 'route';
@@ -75,15 +115,7 @@ export function createCollectionOnlineLoader(api: CollectionApi) {
       };
       const wrap = (rows: ApiRow[]) => JSON.stringify({ data: { list: rows } });
       const recordPage = (rows: ApiRow[], total?: number) => {
-        const scoped = rows.filter(row => {
-          const id = row.truckId ?? row.truckid;
-          if (id != null && String(id) !== vehicle.truckId) return false;
-          if (row.plateNumber != null && String(row.plateNumber) !== vehicle.label) return false;
-          if (id == null && row.plateNumber == null) throw new Error('收运明细缺少车辆标识，无法核验所属车辆。');
-          const time = routeTimestamp(row.createTime);
-          if (time === undefined) throw new Error('收运明细缺少有效时间，无法核验所属日期。');
-          return collectionToday(new Date(time)) === date;
-        });
+        const scoped = scopeCollectionDetails(rows, vehicle, date);
         batches.records = { ...parseCollectionImport(wrap(scoped)), fileName: `接口 · ${date} ${vehicle.label}收运明细` };
         layerWarnings.records = scoped.length === rows.length ? [] : [`已排除 ${rows.length - scoped.length} 条非所选车辆或日期的明细。`];
         Object.assign(layers.records, { loaded: rows.length, total });
@@ -145,10 +177,7 @@ export function createCollectionOnlineLoader(api: CollectionApi) {
             }
           }),
           runLayer('records', async () => {
-            await api.all('/api/plateRecord/details', {
-              startDate: date, endDate: date, truckIdIn: vehicle.truckId,
-              rfIdIn: '', collectionPointIdIn: '', merchantIdIn: '', groupIdIn: '',
-            }, controller.signal, undefined, 'list', recordPage);
+            await fetchCollectionDetails(api, vehicle, date, controller.signal, recordPage);
           }),
           runLayer('route', async () => {
             const rows = await api.all('/api/gps/travelPath', {

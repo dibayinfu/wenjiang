@@ -17,6 +17,10 @@ interface CollectionImportRow {
   weight: string;
 }
 
+export interface CollectionRecord extends CollectionImportRow {
+  position?: [number, number];
+}
+
 export interface CollectionImportPoint {
   position: [number, number];
   rows: CollectionImportRow[];
@@ -76,27 +80,21 @@ function readRecords(text: string): unknown[] {
   return records;
 }
 
-export function parseCollectionImport(text: string) {
-  const records = readRecords(text);
+export function parseCollectionRecords(text: string): CollectionRecord[] {
+  return collectionRecords(readRecords(text)).map(({ position, ...row }) => ({
+    ...row,
+    position: position && wgs84ToGcj02(position),
+  }));
+}
+
+function collectionRecords(records: unknown[]): CollectionRecord[] {
   if (records.some(record => isObject(record) && 'name' in record && 'fenceId' in record)) {
     throw new Error('这是商户收集点文件，请使用「导入商户收集点」。');
   }
-  const points = new Map<string, CollectionImportPoint>();
-  let skipped = 0;
-  records.forEach((record, index) => {
-    const position = isObject(record) ? readPosition(record.lng, record.lat) : undefined;
-    if (!position || !isObject(record)) {
-      skipped++;
-      return;
-    }
-
-    const key = position.join(',');
-    let point = points.get(key);
-    if (!point) {
-      point = { position: wgs84ToGcj02(position), rows: [] };
-      points.set(key, point);
-    }
-    point.rows.push({
+  return records.flatMap((record, index) => {
+    if (!isObject(record)) return [];
+    const position = readPosition(record.lng, record.lat);
+    return [{
       id: index,
       merchantName: display(record.merchantName),
       collectionPoint: display(record.collectionPoint),
@@ -105,9 +103,26 @@ export function parseCollectionImport(text: string) {
       createTime: display(record.createTime),
       rfid: display(record.rfid),
       weight: display(record.weight),
-    });
+      position,
+    }];
   });
+}
 
+export function parseCollectionImport(text: string) {
+  const records = readRecords(text);
+  const points = new Map<string, CollectionImportPoint>();
+  let skipped = records.length;
+  for (const { position, ...row } of collectionRecords(records)) {
+    if (!position) continue;
+    skipped--;
+    const key = position.join(',');
+    let point = points.get(key);
+    if (!point) {
+      point = { position: wgs84ToGcj02(position), rows: [] };
+      points.set(key, point);
+    }
+    point.rows.push(row);
+  }
   return { total: records.length, skipped, points: [...points.values()] };
 }
 

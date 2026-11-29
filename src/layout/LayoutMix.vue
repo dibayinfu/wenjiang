@@ -10,6 +10,7 @@ import Logo from "./components/Logo.vue";
 import Menu from "./components/Menu.vue";
 import Tabs from "./components/Tabs.vue";
 import HeaderRightBar from "./components/HeaderRightBar.vue";
+import CollectionLoginModal from "../components/CollectionLoginModal.vue";
 import { useAppStore } from "../stores/app";
 import { useTabsStore } from "../stores/tabs";
 import { storageUnavailable } from "../mock/store";
@@ -105,6 +106,7 @@ function toggleMenu() {
       </a-layout
       >
     </section>
+    <CollectionLoginModal />
     <a-drawer
       v-model:visible="mobileMenu"
       placement="left"

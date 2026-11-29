@@ -89,7 +89,7 @@ function back() {
 
 <template>
   <a-modal :visible="collectionAuth.visible" title="登录收运数据平台" :width="440" :footer="false" :mask-closable="false" unmount-on-close @cancel="cancelCollectionLogin">
-    <p class="login-tip">登录后在当前浏览器保存 Token，用于读取核验地图数据。</p>
+    <p class="login-tip">登录后可在当前浏览器读取收运数据，临时工具共用登录状态。</p>
     <a-form :model="form" layout="vertical" @submit-success="submit">
       <a-form-item label="用户名"><a-input v-model="form.username" autocomplete="username" :disabled="busy || phase === 'sms'" placeholder="请输入用户名" /></a-form-item>
       <a-form-item label="密码"><a-input-password v-model="form.password" autocomplete="current-password" :disabled="busy || phase === 'sms'" placeholder="请输入密码" /></a-form-item>
