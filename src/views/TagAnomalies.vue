@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onActivated, onDeactivated, onScopeDispose, ref, shallowRef, watch } from 'vue';
-import { IconLocation } from '@arco-design/web-vue/es/icon';
+import { IconClose, IconLocation } from '@arco-design/web-vue/es/icon';
 import PageHeader from '../components/PageHeader.vue';
 import { useAppStore } from '../stores/app';
 import { collectionVehicles } from '../mock/collection-vehicles';
@@ -32,7 +32,7 @@ const loading = ref(false);
 const error = ref('');
 const reload = ref(0);
 const mapElement = ref<HTMLElement>();
-const mapRecords = ref<HTMLElement>();
+const mapPopup = ref<HTMLElement>();
 const map = shallowRef<CollectionMap>();
 const mapLoading = ref(false);
 const mapError = ref('');
@@ -100,8 +100,17 @@ async function showRecord(row: CollectionRecord) {
   selectedPoint.value = points.value.find(point => point.records.includes(row))?.records ?? [];
   mode.value = 'map';
   map.value?.locate(18, row.position);
+  await revealMapPopup();
+}
+
+async function revealMapPopup() {
   await nextTick();
-  mapElement.value?.scrollIntoView({ block: 'nearest' });
+  mapPopup.value?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
+function closeMapPopup() {
+  selectedPoint.value = [];
+  focusedRecord.value = undefined;
 }
 
 function merchantLabel(row: CollectionRecord) {
@@ -160,8 +169,7 @@ watch([mapElement, points, retryMap, active], async ([element, groups, , visible
       ready.marker(point.position, button, [-20, -20], async () => {
         focusedRecord.value = undefined;
         selectedPoint.value = point.records;
-        await nextTick();
-        mapRecords.value?.scrollIntoView({ block: 'nearest' });
+        await revealMapPopup();
       });
     }
     if (focusedRecord.value?.position) ready.locate(18, focusedRecord.value.position);
@@ -216,7 +224,7 @@ watch([mapElement, points, retryMap, active], async ([element, groups, , visible
         </div>
         <ul class="anomaly-list" aria-label="全零 RFID 收运记录">
           <li v-for="row in anomalies" :key="row.id" class="anomaly-row">
-            <strong class="record-name">{{ merchantLabel(row) }}</strong>
+            <span class="record-name">{{ merchantLabel(row) }}</span>
             <div class="record-time">
               <span class="desktop-detail">{{ row.createTime === '—' ? '未记录' : row.createTime }}</span>
               <span class="mobile-detail" aria-label="收运时间">{{ mobileTime(row.createTime) }}</span>
@@ -242,6 +250,18 @@ watch([mapElement, points, retryMap, active], async ([element, groups, , visible
         </div>
         <div class="map-frame">
           <div ref="mapElement" class="anomaly-map" role="region" aria-label="标签异常收运点位地图" />
+          <aside v-if="selectedPoint.length" ref="mapPopup" class="map-popup" aria-label="所选点位详情">
+            <ul class="map-records" aria-live="polite">
+              <li v-for="row in selectedPoint" :key="row.id" :class="{ 'focused-record': row === focusedRecord }">
+                <span class="record-name">{{ merchantLabel(row) }}</span>
+                <span v-if="row.createTime !== '—'" class="desktop-detail">{{ row.createTime }}</span>
+                <span class="mobile-detail" aria-label="收运时间">{{ mobileTime(row.createTime) }}</span>
+              </li>
+            </ul>
+            <a-button class="map-popup-close" type="text" aria-label="关闭点位详情" @click="closeMapPopup">
+              <template #icon><IconClose /></template>
+            </a-button>
+          </aside>
           <div v-if="mapLoading || mapError" class="anomaly-feedback map-feedback" role="status">
             <template v-if="mapLoading"><a-spin /> 正在加载地图</template>
             <template v-else>
@@ -251,21 +271,15 @@ watch([mapElement, points, retryMap, active], async ([element, groups, , visible
             </template>
           </div>
         </div>
-        <ul v-if="selectedPoint.length" ref="mapRecords" class="map-records" aria-label="所选点位的异常记录" aria-live="polite">
-          <li v-for="row in selectedPoint" :key="row.id" :class="{ 'focused-record': row === focusedRecord }">
-            <strong>{{ merchantLabel(row) }}</strong>
-            <span v-if="row.createTime !== '—'" class="desktop-detail">{{ row.createTime }}</span>
-            <span class="mobile-detail" aria-label="收运时间">{{ mobileTime(row.createTime) }}</span>
-          </li>
-        </ul>
       </template>
     </section>
   </div>
 </template>
 
 <style scoped>
+.tag-anomalies { width: 100%; min-width: 0; }
 .anomaly-page-header { justify-content: flex-start; align-items: baseline; }
-.anomaly-panel { display: grid; gap: 14px; min-width: 0; }
+.anomaly-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
 .anomaly-toolbar, .map-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -280,7 +294,9 @@ watch([mapElement, points, retryMap, active], async ([element, groups, , visible
   min-width: 0;
   color: var(--color-text-2);
 }
-.anomaly-filter :deep(.arco-picker) { width: 100%; }
+.anomaly-filter :deep(.arco-picker),
+.anomaly-filter :deep(.arco-select-view) { width: 100%; min-width: 0; }
+.anomaly-filter :deep(.arco-picker input) { min-width: 0; }
 .anomaly-mode { margin-left: auto; }
 .anomaly-toolbar :deep(.arco-radio-button) { white-space: nowrap; }
 .field-tip { margin: 0; color: var(--color-text-2); font-size: 13px; }
@@ -301,12 +317,31 @@ watch([mapElement, points, retryMap, active], async ([element, groups, , visible
 .no-map-points p { margin: 0 0 12px; }
 .anomaly-feedback { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; padding: 24px 12px; text-align: center; }
 .map-toolbar { justify-content: flex-end; }
-.map-frame { position: relative; overflow: hidden; border-radius: 4px; background: var(--color-fill-2); }
-.anomaly-map { height: clamp(300px, 52vh, 560px); }
+.map-frame { position: relative; isolation: isolate; overflow: hidden; border-radius: 4px; background: var(--color-fill-2); }
+.anomaly-map { position: relative; z-index: 0; height: clamp(300px, 52vh, 560px); }
 .map-feedback { position: absolute; inset: 0; background: var(--color-bg-2); z-index: 10; align-content: center; }
-.map-records { display: grid; gap: 8px; }
-.map-records li { display: grid; gap: 4px; padding: 12px; border: 1px solid var(--color-border-2); border-radius: 4px; overflow-wrap: anywhere; }
-.map-records .focused-record { border-color: rgb(var(--danger-6)); }
+.map-popup {
+  position: absolute;
+  z-index: 1;
+  top: 10px;
+  right: 10px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 40px;
+  grid-template-rows: minmax(0, 1fr);
+  align-items: start;
+  max-width: min(360px, calc(100% - 20px));
+  max-height: 50%;
+  border: 1px solid var(--color-border-2);
+  border-radius: 4px;
+  background: var(--color-bg-2);
+  box-shadow: 0 2px 8px #0003;
+  scroll-margin-block: 12px;
+}
+.map-popup-close { width: 40px; height: 40px; }
+.map-records { min-height: 0; max-height: 100%; overflow-y: auto; overscroll-behavior: contain; }
+.map-records li { display: grid; gap: 4px; padding: 10px 0 10px 12px; overflow-wrap: anywhere; }
+.map-records li + li { border-top: 1px solid var(--color-border-2); }
+.map-records .focused-record { box-shadow: inset 2px 0 rgb(var(--danger-6)); }
 :global(.tag-anomaly-marker) {
   display: grid;
   place-content: center;
