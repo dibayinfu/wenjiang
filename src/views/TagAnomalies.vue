@@ -1,16 +1,18 @@
 <script setup lang="ts">
 import { computed, nextTick, onActivated, onDeactivated, ref, shallowRef, watch } from 'vue';
-import { Message } from '@arco-design/web-vue';
 import { IconLocation } from '@arco-design/web-vue/es/icon';
 import PageHeader from '../components/PageHeader.vue';
+import { useAppStore } from '../stores/app';
 import { collectionVehicles } from '../mock/collection-vehicles';
 import { collectionApi, collectionAuth } from '../utils/collection-auth';
 import type { CollectionRecord } from '../utils/collection-import';
 import { createCollectionMap, type CollectionMap } from '../utils/collection-map';
 import { COLLECTION_MIN_DATE, collectionToday, loadCollectionDetailRecords } from '../utils/collection-online';
+import { formatRouteTime, routeTimestamp } from '../utils/route-playback';
 
 defineOptions({ name: 'WenjiangTagAnomalies' });
 
+const app = useAppStore();
 const plateOptions = collectionVehicles.map(vehicle => vehicle.label);
 const plate = ref(plateOptions[0]!);
 const date = ref(collectionToday(new Date(Date.now() - 86400000)));
@@ -86,20 +88,12 @@ async function showRecord(row: CollectionRecord) {
 }
 
 function merchantLabel(row: CollectionRecord) {
-  return row.merchantName === '—' ? '未记录商户' : row.merchantName;
+  return row.merchantName === '—' ? '未记录商户' : `${row.merchantName}（附近）`;
 }
 
-function positionText(position: [number, number]) {
-  return position.map(value => value.toFixed(6)).join(', ');
-}
-
-async function copyPosition(position: [number, number]) {
-  try {
-    await navigator.clipboard.writeText(positionText(position));
-    Message.success('已复制坐标（GCJ-02）');
-  } catch {
-    Message.warning('复制失败，请长按坐标手动复制');
-  }
+function mobileTime(value: string) {
+  const timestamp = routeTimestamp(value);
+  return timestamp === undefined ? '时间未记录' : formatRouteTime(timestamp);
 }
 
 onActivated(() => { active.value = true; });
@@ -166,7 +160,7 @@ watch([mapElement, points, retryMap, active], async ([element, groups, , visible
 
 <template>
   <div class="gi_page page-content tag-anomalies">
-    <PageHeader title="标签异常记录" />
+    <PageHeader title="标签异常记录" :class="{ 'title-with-tabs': app.tab }" />
 
     <section class="panel anomaly-panel" aria-label="标签异常记录查询">
       <div class="anomaly-toolbar">
@@ -179,15 +173,13 @@ watch([mapElement, points, retryMap, active], async ([element, groups, , visible
           <a-date-picker v-model="date" value-format="YYYY-MM-DD"
             :allow-clear="false" :disabled-date="disabledOnlineDate" aria-label="收运日期" />
         </div>
-        <a-radio-group v-model="mode" type="button" aria-label="查看模式">
-          <a-radio value="list">列表模式</a-radio>
-          <a-radio value="map">地图模式</a-radio>
+        <a-radio-group v-model="mode" class="anomaly-mode" type="button" aria-label="查看模式">
+          <a-radio value="list">列表</a-radio>
+          <a-radio value="map">地图</a-radio>
         </a-radio-group>
       </div>
 
-      <a-alert type="warning" class="field-tip">
-        标签未识别时，司机会用油漆笔在标签上打叉。到场找带叉的标签，损坏则更换，确认缺失后补装。
-      </a-alert>
+      <p class="field-tip">现场找打叉的标签或桶，损坏更换，缺少补打。</p>
 
       <div v-if="loading" class="anomaly-feedback" role="status"><a-spin /> 正在读取收运明细</div>
       <a-alert v-else-if="error" type="error">
@@ -198,37 +190,33 @@ watch([mapElement, points, retryMap, active], async ([element, groups, , visible
 
       <template v-else-if="mode === 'list'">
         <div class="anomaly-list-heading" aria-hidden="true">
-          <span>商户 / 收集点</span><span>收运时间</span><span>RFID</span><span>收运坐标（GCJ-02）</span>
+          <span>商户名称</span><span>收运时间</span><span>RFID</span><span>定位</span>
         </div>
         <ul class="anomaly-list" aria-label="全零 RFID 收运记录">
           <li v-for="row in anomalies" :key="row.id" class="anomaly-row">
-            <div>
-              <strong>{{ merchantLabel(row) }}</strong>
-              <span v-if="row.collectionPoint !== '—'" class="cell-note">{{ row.collectionPoint }}</span>
+            <strong class="record-name">{{ merchantLabel(row) }}</strong>
+            <div class="record-time">
+              <span class="desktop-detail">{{ row.createTime === '—' ? '未记录' : row.createTime }}</span>
+              <span class="mobile-detail" aria-label="收运时间">{{ mobileTime(row.createTime) }}</span>
             </div>
-            <div><span class="mobile-label">收运时间</span>{{ row.createTime === '—' ? '未记录' : row.createTime }}</div>
-            <div><span class="mobile-label">RFID</span><code>{{ row.rfid }}</code></div>
-            <div>
-              <template v-if="row.position">
-                <span class="mobile-label">收运坐标（GCJ-02）</span>
-                <span class="coordinate">{{ positionText(row.position) }}</span>
-                <a-button size="small" type="text" @click="showRecord(row)">
-                  <template #icon><IconLocation /></template>地图定位
-                </a-button>
-              </template>
-              <span v-else class="cell-note">无收运坐标</span>
+            <div class="desktop-detail"><code>{{ row.rfid }}</code></div>
+            <div class="record-location">
+              <a-button v-if="row.position" size="small" type="text" @click="showRecord(row)">
+                <template #icon><IconLocation /></template>定位
+              </a-button>
+              <span v-else class="cell-note">无法定位</span>
             </div>
           </li>
         </ul>
       </template>
 
-      <a-empty v-else-if="!points.length" class="no-map-coordinates">
-        <p>这批异常记录缺少收运坐标</p>
+      <a-empty v-else-if="!points.length" class="no-map-points">
+        <p>这批异常记录暂无法定位</p>
         <a-button @click="mode = 'list'">返回列表</a-button>
       </a-empty>
       <template v-else>
         <div class="map-toolbar">
-          <span>点击红色点位查看记录，数字为同坐标的异常条数。</span>
+          <span>点红色标记查看记录</span>
           <a-button size="small" :disabled="!map" @click="points.length === 1 ? map?.locate(17, points[0]!.position) : map?.fit()">查看全部点位</a-button>
         </div>
         <div class="map-frame">
@@ -245,12 +233,8 @@ watch([mapElement, points, retryMap, active], async ([element, groups, , visible
         <ul v-if="selectedPoint.length" ref="mapRecords" class="map-records" aria-label="所选点位的异常记录" aria-live="polite">
           <li v-for="row in selectedPoint" :key="row.id" :class="{ 'focused-record': row === focusedRecord }">
             <strong>{{ merchantLabel(row) }}</strong>
-            <span v-if="row.collectionPoint !== '—'">{{ row.collectionPoint }}</span>
-            <span v-if="row.createTime !== '—'">{{ row.createTime }}</span>
-            <div v-if="row.position" class="map-coordinate">
-              <span class="coordinate">{{ positionText(row.position) }}（GCJ-02）</span>
-              <a-button size="small" @click="copyPosition(row.position)">复制坐标</a-button>
-            </div>
+            <span v-if="row.createTime !== '—'" class="desktop-detail">{{ row.createTime }}</span>
+            <span class="mobile-detail" aria-label="收运时间">{{ mobileTime(row.createTime) }}</span>
           </li>
         </ul>
       </template>
@@ -260,7 +244,7 @@ watch([mapElement, points, retryMap, active], async ([element, groups, , visible
 
 <style scoped>
 .anomaly-panel { display: grid; gap: 14px; min-width: 0; }
-.anomaly-toolbar, .map-toolbar, .map-coordinate {
+.anomaly-toolbar, .map-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -268,7 +252,9 @@ watch([mapElement, points, retryMap, active], async ([element, groups, , visible
 }
 .anomaly-filter { display: grid; gap: 4px; min-width: 150px; color: var(--color-text-2); }
 .anomaly-filter :deep(.arco-picker) { width: 100%; }
-.anomaly-toolbar :deep(.arco-radio-group) { margin-left: auto; align-self: end; }
+.anomaly-mode { margin-left: auto; align-self: end; }
+.anomaly-toolbar :deep(.arco-radio-button) { white-space: nowrap; }
+.field-tip { margin: 0; color: var(--color-text-2); font-size: 13px; }
 .map-toolbar { color: var(--color-text-2); }
 .anomaly-list, .map-records { margin: 0; padding: 0; list-style: none; }
 .anomaly-list-heading, .anomaly-row {
@@ -280,12 +266,11 @@ watch([mapElement, points, retryMap, active], async ([element, groups, , visible
 }
 .anomaly-list-heading { background: var(--color-fill-2); color: var(--color-text-1); font-weight: 600; margin-bottom: -14px; }
 .anomaly-row { align-items: start; border-bottom: 1px solid var(--color-border-2); }
-.anomaly-row strong, .cell-note, .coordinate { display: block; }
 .cell-note { color: var(--color-text-2); }
 .anomaly-row code { color: rgb(var(--danger-6)); }
 .anomaly-row :deep(.arco-btn-text) { padding-inline: 0; min-height: 34px; }
-.mobile-label { display: none; }
-.no-map-coordinates p { margin: 0 0 12px; }
+.mobile-detail { display: none; }
+.no-map-points p { margin: 0 0 12px; }
 .anomaly-feedback { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; padding: 24px 12px; text-align: center; }
 .map-toolbar { justify-content: space-between; }
 .map-frame { position: relative; overflow: hidden; border-radius: 4px; background: var(--color-fill-2); }
@@ -309,18 +294,30 @@ watch([mapElement, points, retryMap, active], async ([element, groups, , visible
   cursor: pointer;
 }
 @media (max-width: 767px) {
+  .title-with-tabs { display: none; }
+  .anomaly-panel { gap: 10px; padding: 12px; }
   .anomaly-toolbar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .anomaly-filter { min-width: 0; }
+  .anomaly-filter { min-width: 0; font-size: 13px; }
   .anomaly-toolbar :deep(.arco-select-view),
   .anomaly-toolbar :deep(.arco-picker),
-  .anomaly-toolbar :deep(.arco-radio-button-content),
   .anomaly-panel :deep(.arco-btn) { min-height: 40px; }
-  .anomaly-toolbar :deep(.arco-radio-group) { display: flex; grid-column: 1 / -1; margin: 0; }
-  .anomaly-toolbar :deep(.arco-radio-button) { flex: 1; text-align: center; }
-  .anomaly-list-heading { display: none; }
-  .anomaly-list { display: grid; gap: 8px; }
-  .anomaly-row { grid-template-columns: minmax(0, 1fr); gap: 4px; border: 1px solid var(--color-border-2); border-radius: 4px; }
-  .anomaly-row strong { font-size: 15px; }
-  .mobile-label { display: inline-block; margin-right: 8px; color: var(--color-text-2); }
+  .anomaly-mode { display: flex; grid-column: 1 / -1; width: 100%; margin: 0; }
+  .anomaly-toolbar :deep(.arco-radio-button) { display: block; flex: 1; min-width: 0; text-align: center; }
+  .anomaly-toolbar :deep(.arco-radio-button-content) { display: grid; place-items: center; min-height: 40px; }
+  .anomaly-list-heading, .desktop-detail { display: none; }
+  .mobile-detail:not(:empty) { display: block; }
+  .anomaly-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 12px;
+    row-gap: 0;
+    padding: 10px 0 4px;
+  }
+  .anomaly-row:first-child { border-top: 1px solid var(--color-border-2); }
+  .record-name { grid-column: 1 / -1; color: var(--color-text-1); font-size: 15px; }
+  .record-time, .record-location { color: var(--color-text-2); font-size: 13px; }
+  .record-time { font-variant-numeric: tabular-nums; }
+  .record-location { justify-self: end; }
+  .record-location :deep(.arco-btn) { padding-inline: 6px; }
 }
 </style>
