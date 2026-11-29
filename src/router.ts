@@ -32,6 +32,12 @@ export const router = createRouter({
           meta: { title: "核验地图", group: "临时工具", affix: true },
         },
         {
+          path: "tools/tag-anomalies",
+          name: "WenjiangTagAnomalies",
+          component: () => import("./views/TagAnomalies.vue"),
+          meta: { title: "标签异常记录", group: "临时工具" },
+        },
+        {
           path: "reports",
           redirect: to => {
             const { view, ...query } = to.query;

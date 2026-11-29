@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CollectionApi } from '../src/utils/collection-api.ts';
-import { collectionToday, nextCollectionDate, validateCollectionDate, createCollectionOnlineLoader } from '../src/utils/collection-online.ts';
+import { collectionToday, nextCollectionDate, validateCollectionDate, createCollectionOnlineLoader, loadCollectionDetailRecords } from '../src/utils/collection-online.ts';
 import { collectionPointOrganization } from '../src/mock/collection-scope.ts';
 import { collectionVehicles } from '../src/mock/collection-vehicles.ts';
 import { collectionFenceGeometry } from '../src/utils/collection-fence-geometry.ts';
@@ -207,6 +207,38 @@ test('地图全集直接展示；非所选车辆、跨日记录及轨迹不显�
   assert.equal(result.batches.fences.skipped, 0);
   assert.equal(result.batches.route.total, 2);
   assert.match(result.warnings.join(' '), /排除 2 条/);
+});
+
+test('标签异常查询只读取分页收运明细，与核验地图坐标一致并保留无 GPS 的记录', async () => {
+  const vehicle = collectionVehicles[0];
+  const date = '2026-11-10';
+  const createTime = `${date} 08:00:00`;
+  const pages = [
+    [
+      { plateNumber: vehicle.label, createTime, rfid: '000', lng: 103.8, lat: 30.6 },
+      { plateNumber: '其他车辆', createTime, rfid: '000' },
+    ],
+    [
+      { truckId: vehicle.truckId, createTime, rfid: '0000' },
+      { plateNumber: vehicle.label, createTime: '2026-11-11 00:00:00', rfid: '0000' },
+    ],
+  ];
+  const requested = [];
+  const client = setup(async url => {
+    assert.equal(url.pathname, '/api/plateRecord/details');
+    assert.equal(url.searchParams.get('truckIdIn'), vehicle.truckId);
+    assert.equal(url.searchParams.get('startDate'), date);
+    assert.equal(url.searchParams.get('endDate'), date);
+    const page = Number(url.searchParams.get('pageNum'));
+    requested.push(page);
+    return json({ totalCount: 4, list: pages[page - 1] });
+  });
+  const records = await loadCollectionDetailRecords(client.api, vehicle, date, signal(), client.token);
+  assert.deepEqual(requested, [1, 2]);
+  assert.deepEqual(records.map(row => row.rfid), ['000', '0000']);
+  assert.ok(records.every(row => row.plateNumber === vehicle.label));
+  assert.ok(records[0].position);
+  assert.equal(records[1].position, undefined);
 });
 
 test('登录会话改变时重新加载收集点，避免将旧账号缓存与新账号明细混用', async () => {

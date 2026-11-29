@@ -3,7 +3,6 @@ import { computed, nextTick, onActivated, onDeactivated, ref, shallowRef, watch 
 import { AutoComplete, Checkbox, Popover } from '@arco-design/web-vue';
 import { IconClose, IconLeft, IconRight, IconRefresh, IconSettings, IconUpload } from '@arco-design/web-vue/es/icon';
 import PageHeader from '../components/PageHeader.vue';
-import CollectionLoginModal from '../components/CollectionLoginModal.vue';
 import { collectionVehicles } from '../mock/collection-vehicles';
 import { collectionApi, collectionAuth } from '../utils/collection-auth';
 import { COLLECTION_MIN_DATE, collectionToday, createCollectionOnlineLoader, type CollectionOnlineUpdate } from '../utils/collection-online';
@@ -621,7 +620,6 @@ onActivated(() => {
     <a-alert v-if="importError || dateError" type="error">{{ importError || dateError }}</a-alert>
     <a-alert v-if="dataSource === 'online' && onlineWarnings.length" type="warning">{{ onlineWarnings.join(' ') }}</a-alert>
     <a-alert v-if="dataSource === 'online' && !dateLoading && !hasOverlays && !dateError" type="info">所选日期暂无可显示的有效坐标。</a-alert>
-    <CollectionLoginModal />
 
     <section class="panel map-panel" aria-label="收运坐标地图">
       <a-empty v-if="dateLoading && dataSource !== 'online'" description="正在读取该日期的收运数据…" />
