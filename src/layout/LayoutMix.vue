@@ -76,7 +76,7 @@ function toggleMenu() {
           mode="horizontal"
           :selected-keys="['wenjiang']"
           :auto-open-selected="false"
-          @menu-item-click="$router.push('/tools/collection-coordinates')"
+          @menu-item-click="$router.push('/')"
           ><a-menu-item key="wenjiang"
             ><template #icon><IconDashboard :size="24" /></template
             >温江餐厨</a-menu-item

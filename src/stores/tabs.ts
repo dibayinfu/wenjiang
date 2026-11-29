@@ -2,6 +2,7 @@
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import type { RouteLocationNormalizedLoaded, Router } from "vue-router";
+import { homePage } from "../config/home-page";
 
 interface PageTab {
   path: string;
@@ -11,12 +12,7 @@ interface PageTab {
 }
 export const useTabsStore = defineStore("tabs", () => {
   const tabList = ref<PageTab[]>([
-    {
-      path: "/tools/collection-coordinates",
-      fullPath: "/tools/collection-coordinates",
-      title: "核验地图",
-      name: "WenjiangCollectionCoordinates",
-    },
+    { ...homePage, fullPath: homePage.path },
   ]);
   const reloadKey = ref(0);
   const cacheList = computed(() => tabList.value.map((tab) => tab.name));
@@ -32,7 +28,7 @@ export const useTabsStore = defineStore("tabs", () => {
     else tabList.value[index] = tab;
   }
   function closeCurrent(path: string, router: Router) {
-    if (path === "/tools/collection-coordinates") return;
+    if (path === homePage.path) return;
     const index = tabList.value.findIndex((tab) => tab.path === path);
     if (index === -1) return;
     tabList.value.splice(index, 1);
@@ -41,7 +37,7 @@ export const useTabsStore = defineStore("tabs", () => {
   }
   function closeOther(path: string) {
     tabList.value = tabList.value.filter(
-      (tab) => tab.path === "/tools/collection-coordinates" || tab.path === path,
+      (tab) => tab.path === homePage.path || tab.path === path,
     );
   }
   return {
