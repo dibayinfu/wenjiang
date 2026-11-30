@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onActivated, onDeactivated, onScopeDispose, ref, shallowRef, watch } from 'vue';
-import { IconCalendar, IconClose, IconLocation } from '@arco-design/web-vue/es/icon';
+import { IconCalendar, IconClose, IconLocation, IconSend } from '@arco-design/web-vue/es/icon';
 import PageHeader from '../components/PageHeader.vue';
 import { useAppStore } from '../stores/app';
 import { collectionVehicles } from '../mock/collection-vehicles';
@@ -8,6 +8,7 @@ import { collectionApi, collectionAuth } from '../utils/collection-auth';
 import type { CollectionFencePoint, CollectionRecord } from '../utils/collection-import';
 import { createCollectionMap, type CollectionMap } from '../utils/collection-map';
 import { uniqueCollectionMerchant } from '../utils/collection-matching';
+import { collectionNavigationUrl } from '../utils/collection-navigation';
 import { COLLECTION_MIN_DATE, collectionToday, createTagAnomalyLoader } from '../utils/collection-online';
 import { formatRouteTime, routeTimestamp } from '../utils/route-playback';
 
@@ -43,6 +44,13 @@ const active = ref(true);
 let recordsController: AbortController | undefined;
 const selectedPoint = shallowRef<CollectionRecord[]>([]);
 const focusedRecord = shallowRef<CollectionRecord>();
+const navigationLinks = computed(() => {
+  const position = selectedPoint.value[0]?.position;
+  if (position) return {
+    app: collectionNavigationUrl(position, true),
+    web: collectionNavigationUrl(position, false),
+  };
+});
 
 const anomalies = computed(() => rows.value
   .filter(row => /^0+$/.test(row.rfid.trim()))
@@ -271,6 +279,13 @@ watch([mapElement, points, retryMap, active], async ([element, groups, , visible
             <a-button class="map-popup-close" type="text" aria-label="关闭点位详情" @click="closeMapPopup">
               <template #icon><IconClose /></template>
             </a-button>
+            <div v-if="navigationLinks" class="map-popup-actions">
+              <a-button type="primary" size="small" :href="navigationLinks.app" target="_blank" rel="noopener noreferrer">
+                <template #icon><IconSend /></template>导航
+              </a-button>
+              <a-button type="text" size="small" :href="navigationLinks.web" target="_blank" rel="noopener noreferrer"
+                aria-label="用高德网页版查看路线">网页版</a-button>
+            </div>
           </aside>
           <div v-if="mapLoading || mapError" class="anomaly-feedback map-feedback" role="status">
             <template v-if="mapLoading"><a-spin /> 正在加载地图</template>
@@ -351,7 +366,7 @@ watch([mapElement, points, retryMap, active], async ([element, groups, , visible
   right: 10px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 40px;
-  grid-template-rows: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
   align-items: start;
   max-width: min(360px, calc(100% - 20px));
   max-height: 50%;
@@ -362,6 +377,13 @@ watch([mapElement, points, retryMap, active], async ([element, groups, , visible
   scroll-margin-block: 12px;
 }
 .map-popup-close { width: 40px; height: 40px; }
+.map-popup-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px 8px 12px;
+}
 .map-records { min-height: 0; max-height: 100%; overflow-y: auto; overscroll-behavior: contain; }
 .map-records li { display: grid; gap: 4px; padding: 10px 0 10px 12px; overflow-wrap: anywhere; }
 .map-records li + li { border-top: 1px solid var(--color-border-2); }
