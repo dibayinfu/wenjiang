@@ -44,12 +44,9 @@ const active = ref(true);
 let recordsController: AbortController | undefined;
 const selectedPoint = shallowRef<CollectionRecord[]>([]);
 const focusedRecord = shallowRef<CollectionRecord>();
-const navigationLinks = computed(() => {
+const navigationUrl = computed(() => {
   const position = selectedPoint.value[0]?.position;
-  if (position) return {
-    app: collectionNavigationUrl(position, true),
-    web: collectionNavigationUrl(position, false),
-  };
+  if (position) return collectionNavigationUrl(position);
 });
 
 const anomalies = computed(() => rows.value
@@ -270,22 +267,21 @@ watch([mapElement, points, retryMap, active], async ([element, groups, , visible
           <div ref="mapElement" class="anomaly-map" role="region" aria-label="标签异常收运点位地图" />
           <aside v-if="selectedPoint.length" ref="mapPopup" class="map-popup" aria-label="所选点位详情">
             <ul class="map-records" aria-live="polite">
-              <li v-for="row in selectedPoint" :key="row.id" :class="{ 'focused-record': row === focusedRecord }">
+              <li v-for="(row, index) in selectedPoint" :key="row.id" :class="{ 'focused-record': row === focusedRecord }">
                 <span class="record-name">{{ merchantLabel(row) }}</span>
-                <span v-if="row.createTime !== '—'" class="desktop-detail">{{ row.createTime }}</span>
-                <span class="mobile-detail" aria-label="收运时间">{{ mobileTime(row.createTime) }}</span>
+                <div class="map-record-meta">
+                  <span v-if="row.createTime !== '—'" class="desktop-detail">{{ row.createTime }}</span>
+                  <span class="mobile-detail" aria-label="收运时间">{{ mobileTime(row.createTime) }}</span>
+                  <a-button v-if="index === 0 && navigationUrl" class="map-navigation" type="primary" size="mini"
+                    :href="navigationUrl" target="_blank" rel="noopener noreferrer" aria-label="导航" title="导航">
+                    <template #icon><IconSend aria-hidden="true" /></template>
+                  </a-button>
+                </div>
               </li>
             </ul>
             <a-button class="map-popup-close" type="text" aria-label="关闭点位详情" @click="closeMapPopup">
               <template #icon><IconClose /></template>
             </a-button>
-            <div v-if="navigationLinks" class="map-popup-actions">
-              <a-button type="primary" size="small" :href="navigationLinks.app" target="_blank" rel="noopener noreferrer">
-                <template #icon><IconSend /></template>导航
-              </a-button>
-              <a-button type="text" size="small" :href="navigationLinks.web" target="_blank" rel="noopener noreferrer"
-                aria-label="用高德网页版查看路线">网页版</a-button>
-            </div>
           </aside>
           <div v-if="mapLoading || mapError" class="anomaly-feedback map-feedback" role="status">
             <template v-if="mapLoading"><a-spin /> 正在加载地图</template>
@@ -366,7 +362,7 @@ watch([mapElement, points, retryMap, active], async ([element, groups, , visible
   right: 10px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 40px;
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr);
   align-items: start;
   max-width: min(360px, calc(100% - 20px));
   max-height: 50%;
@@ -377,13 +373,12 @@ watch([mapElement, points, retryMap, active], async ([element, groups, , visible
   scroll-margin-block: 12px;
 }
 .map-popup-close { width: 40px; height: 40px; }
-.map-popup-actions {
-  grid-column: 1 / -1;
+.map-record-meta {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 8px 8px 12px;
 }
+.map-record-meta :deep(.arco-btn) { flex-shrink: 0; }
 .map-records { min-height: 0; max-height: 100%; overflow-y: auto; overscroll-behavior: contain; }
 .map-records li { display: grid; gap: 4px; padding: 10px 0 10px 12px; overflow-wrap: anywhere; }
 .map-records li + li { border-top: 1px solid var(--color-border-2); }
@@ -414,6 +409,7 @@ watch([mapElement, points, retryMap, active], async ([element, groups, , visible
   .anomaly-toolbar :deep(.arco-select-view),
   .anomaly-toolbar :deep(.arco-picker),
   .anomaly-panel :deep(.arco-btn) { min-height: 40px; }
+  .anomaly-panel :deep(.map-navigation.arco-btn) { width: 32px; min-height: 32px; padding: 0; }
   .anomaly-mode { display: flex; grid-column: 1 / -1; width: 100%; margin: 0; }
   .anomaly-toolbar :deep(.arco-radio-button) { display: block; flex: 1; min-width: 0; text-align: center; }
   .anomaly-toolbar :deep(.arco-radio-button-content) { display: grid; place-items: center; min-height: 40px; }
